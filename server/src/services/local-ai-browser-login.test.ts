@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { ChildProcess, execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { logger } from "../middleware/logger.js";
 import { startLocalBrowserLogin } from "./local-ai-browser-login.js";
 import { resolveCodexCommand } from "../vendor/paperclip-runner/index.js";
 
@@ -209,9 +210,10 @@ describe.skipIf(process.platform === "win32")("local browser subscription login"
     expect(login.code).toBe("ABCD-EFGHJ");
   });
 
-  it("accepts a Claude browser code and stores its token only in the attempt home", async () => {
+  it("starts Claude in a sized terminal, accepts its browser code, and stores its token only in the attempt home", async () => {
     const url = "https://claude.com/cai/oauth/authorize?client_id=cid&code=abcdefgh&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&response_type=code&scope=user&state=0123456789abcdef";
     const home = await fakeCli("claude", [
+      'test "$(stty size)" = "40 120" || exit 91',
       'printf "Welcome to Claude Code\\nOpening browser to sign in…\\nBrowser didn\x27t open? Use the url below to sign in (c to copy)\\n"',
       `printf '%s\\n' '${url}'`,
       'printf "Paste code here if prompted >\\n"',
@@ -225,6 +227,30 @@ describe.skipIf(process.platform === "win32")("local browser subscription login"
     const credential = JSON.parse(await readFile(path.join(home, ".credentials.json"), "utf8"));
     expect(credential.claudeAiOauth.accessToken).toMatch(/^sk-ant-oat01-/);
     expect((await stat(path.join(home, ".credentials.json"))).mode & 0o777).toBe(0o600);
+  });
+
+  it("reports an unrecognized Claude prompt without logging CLI output", async () => {
+    const info = vi.spyOn(logger, "info").mockImplementation(() => {});
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const home = await fakeCli("claude", [
+      'echo "Use the url below to sign in"',
+      'echo "https://claude.ai/oauth/authorize?unexpected=fixture-private-url"',
+      'echo "fixture-private-stderr" >&2',
+      'echo "Paste code here if prompted >"',
+      'exit 17',
+    ].join("\n"));
+    const login = startLocalBrowserLogin("anthropic", home);
+    await vi.waitFor(() => expect(login.outcome).toBe("failure"), { timeout: 5000 });
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: "anthropic" }),
+      expect.stringContaining("did not recognize the sign-in screen"),
+    );
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({ exitCode: 17, promptSurfaced: false, credentialDelivered: false }),
+      "Local browser sign-in completed",
+    );
+    expect(JSON.stringify([info.mock.calls, warn.mock.calls])).not.toContain("fixture-private");
+    expect(login.authorizationUrl).toBeUndefined();
   });
 
   it("reports a rejected Claude code while the CLI waits for a terminal retry", async () => {

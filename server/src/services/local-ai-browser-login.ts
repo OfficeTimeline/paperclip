@@ -23,11 +23,13 @@ export type LocalBrowserLoginState = {
 // the terminal required by both CLIs. The Docker image already includes
 // python3. This bridge forwards only bytes; provider output is never logged.
 const PYTHON_PTY_BRIDGE = String.raw`
-import errno, os, pty, select, signal, sys
+import errno, fcntl, os, pty, select, signal, struct, sys, termios
 signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
 pid, master = pty.fork()
 if pid == 0:
     signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+    if sys.argv[1] == "claude":
+        fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
     os.execvpe(sys.argv[1], sys.argv[1:], os.environ)
 def stop(_signal, _frame):
     for kill in (os.killpg, os.kill):
@@ -122,6 +124,10 @@ export function startLocalBrowserLogin(provider: "anthropic" | "openai" | "googl
       return new Promise((resolve, reject) => {
         child = spawn("python3", ["-u", "-c", PYTHON_PTY_BRIDGE, executable, ...args], { env, stdio: ["pipe", "pipe", "pipe"] });
         const running = child;
+        if (provider === "anthropic") running.once("spawn", () => {
+          logger.info({ provider, loginAttemptId: path.basename(home), pid: running.pid },
+            "Local browser sign-in PTY bridge started");
+        });
         exited = new Promise<void>((settled) => { running.once("close", () => settled()); });
         child.stdout.on("data", (bytes: Buffer) => onData(bytes.toString("utf8")));
         // Provider output may contain secrets. Never log or retain stderr.
@@ -143,6 +149,8 @@ export function startLocalBrowserLogin(provider: "anthropic" | "openai" | "googl
     const codeReady = new Promise<string>((resolve) => { deliverCode = resolve; });
     state.submitCode = (code) => { deliverCode?.(code); deliverCode = undefined; };
     void runSetupTokenLogin(driver, {
+      // The runner emits fixed status messages, never provider output or credentials.
+      log: (message) => logger.info({ provider, loginAttemptId: path.basename(home) }, message),
       timeoutMs: 15 * 60_000, signal: controller.signal,
       onPrompt: (prompt) => { state.authorizationUrl = prompt.url; },
       provideCode: (signal) => new Promise<string>((resolve, reject) => {
@@ -161,6 +169,12 @@ export function startLocalBrowserLogin(provider: "anthropic" | "openai" | "googl
         }
       },
     }).then((result) => {
+      logger.info({
+        provider, loginAttemptId: path.basename(home),
+        outcome: result.outcome, exitCode: result.exitCode,
+        promptSurfaced: result.promptSurfaced, codeSubmitted: result.codeSubmitted,
+        credentialDelivered: result.credentialDelivered, failureReason: result.failureReason,
+      }, "Local browser sign-in completed");
       state.outcome = result.outcome === "success" ? "success" : "failure";
       if (result.failureReason === "code_state_mismatch") {
         state.error = "That code belongs to a different sign-in. Start sign-in again and paste the code from the new tab.";
@@ -168,9 +182,14 @@ export function startLocalBrowserLogin(provider: "anthropic" | "openai" | "googl
         state.error = "Claude could not finish sign-in. Start sign-in again and use the code from the new sign-in tab.";
       } else if (result.outcome === "timeout" && result.codeSubmitted) {
         state.error = "Claude did not confirm the code in time. Start sign-in again to get a new code.";
+      } else if (result.outcome === "timeout" && !result.promptSurfaced) {
+        state.error = "Claude did not provide a recognizable browser sign-in prompt before the timeout. Check the server logs for this sign-in attempt.";
       }
     })
-      .catch(() => { state.outcome = "failure"; });
+      .catch(() => {
+        logger.warn({ provider, loginAttemptId: path.basename(home) }, "Local browser sign-in runner failed");
+        state.outcome = "failure";
+      });
   } else if (provider === "xai") {
     void runGrokBrowserLogin(driver, {
       timeoutMs: 15 * 60_000, signal: controller.signal,
