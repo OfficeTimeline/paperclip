@@ -23,6 +23,8 @@ import { REDACTED_EVENT_VALUE } from "../redaction.js";
 import { errorHandler } from "../middleware/error-handler.js";
 import { secretRoutes } from "../routes/secrets.js";
 import { secretService } from "../services/secrets.js";
+import { loadEntraConfig } from "../auth/entra.js";
+import { storeEntraSecret } from "../auth/entra-vault.js";
 import { createRunSecretRedactionRegistry } from "../services/run-secret-redaction.js";
 import {
   getEmbeddedPostgresTestSupport,
@@ -129,6 +131,44 @@ describeEmbeddedPostgres("agent secret routes", () => {
     const response = await request(createApp(fixture)).post("/api/agents/me/secrets/legacy_network/value");
     expect(response.status).toBe(403);
     expect(JSON.stringify(response.body)).not.toContain(value);
+  });
+
+  it("resolves the Entra credential before login but hides it from users and agents", async () => {
+    const fixture = await seedAgentRun();
+    const vault = secretService(db);
+    const value = "test-only-entra-" + randomUUID();
+    // Initialize only this fixture's isolated master key.
+    const ordinary = await vault.create(fixture.companyId, { name: "Ordinary", provider: "local_encrypted", value: "other" });
+    const prefix = ("S" + fixture.companyId.slice(0, 7)).toUpperCase();
+    const id = await storeEntraSecret(db, prefix, value);
+    await expect(storeEntraSecret(db, prefix, "two\nlines")).rejects.toThrow(/one client secret/);
+    expect((await vault.list(fixture.companyId)).map((entry) => entry.id)).toEqual([ordinary.id]);
+    const config = {
+      deploymentMode: "authenticated", authBaseUrlMode: "explicit", authPublicBaseUrl: "https://paperclip.example.org",
+    } as const;
+    const env = {
+      PAPERCLIP_ENTRA_MODE: "optional",
+      PAPERCLIP_ENTRA_TENANT_ID: randomUUID(),
+      PAPERCLIP_ENTRA_CLIENT_ID: randomUUID(),
+      PAPERCLIP_ENTRA_VAULT_SECRET_ID: id,
+    };
+    expect((await loadEntraConfig(db, config, env))?.clientSecret).toBe(value);
+    const [stored] = await db.select().from(companySecretVersions).where(eq(companySecretVersions.secretId, id));
+    expect(stored.material).toMatchObject({ scheme: "local_encrypted_v1" });
+    expect(JSON.stringify(stored)).not.toContain(value);
+    await expect(loadEntraConfig(db, config, { ...env, PAPERCLIP_ENTRA_VAULT_SECRET_ID: "invalid" })).rejects.toThrow(/UUID/);
+    await expect(loadEntraConfig(db, config, { ...env, PAPERCLIP_ENTRA_VAULT_SECRET_ID: randomUUID() })).rejects.toThrow(/server-only/);
+    await expect(loadEntraConfig(db, config, { ...env, PAPERCLIP_ENTRA_VAULT_SECRET_ID: ordinary.id })).rejects.toThrow(/server-only/);
+    await expect(loadEntraConfig(db, config, { ...env, PAPERCLIP_ENTRA_CLIENT_SECRET: "other" })).rejects.toThrow(/one Entra/);
+    expect(await loadEntraConfig(db, config, { ...env, PAPERCLIP_ENTRA_MODE: "off" })).toBeUndefined();
+    await expect(vault.resolveSystemSecretValue(fixture.companyId, id, "latest", "entra_sso", "other")).rejects.toMatchObject({ status: 403 });
+    await expect(vault.resolveSecretValue(fixture.companyId, id, "latest")).rejects.toMatchObject({ status: 403 });
+    await expect(vault.createBinding({ companyId: fixture.companyId, secretId: id,
+      targetType: "agent", targetId: fixture.agentId, configPath: "env.SECRET" })).rejects.toMatchObject({ status: 403 });
+    const catalog = await request(createApp(fixture)).get(`/api/companies/${fixture.companyId}/secrets/catalog`);
+    expect(catalog.status).toBe(200);
+    expect(JSON.stringify(catalog.body)).not.toContain(id);
+    expect(JSON.stringify(catalog.body)).not.toContain(value);
   });
 
   it("never returns server-owned network state through generic catalog, binding, runtime, or agent API reads", async () => {

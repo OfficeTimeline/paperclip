@@ -11,6 +11,28 @@ Microsoft sign-in links a work identity to an existing Paperclip user. The user 
 
 Paperclip requests only `openid`, `profile` and `email`. This feature needs no Graph API permissions, refresh tokens or implicit grant. See [Better Auth's Microsoft provider](https://better-auth.com/docs/authentication/microsoft) and [Microsoft's guidance on identity claims](https://learn.microsoft.com/en-us/entra/identity-platform/claims-validation).
 
+If **Assignment required** is enabled, [Microsoft requires admin consent](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/what-is-access-management) for the application. Review the permission list before granting consent. Assign only the intended users or groups.
+
+## Store the client secret in Paperclip
+
+Use the patched server's import command with the same service account, database, environment and existing vault master key as Paperclip. This requires a configured PostgreSQL connection and the local encrypted provider. The system secret belongs to a company for storage. Choose a permanent company and replace `YOUR_PREFIX` with its issue prefix. Deleting that company can break instance sign-in.
+
+From the installed `@paperclipai/server` package directory, use Bash and paste the Microsoft secret **value** at the hidden prompt. Keep the value out of command arguments, history and environment variables.
+
+```bash
+(
+  set +x
+  unset entra_value
+  IFS= read -r -s -p 'Entra client secret: ' entra_value || exit 1
+  printf '\n' >&2
+  printf '%s' "$entra_value" | node dist/maintenance/store-entra-secret.js YOUR_PREFIX
+)
+```
+
+The importer reads the new entry back and prints `PAPERCLIP_ENTRA_VAULT_SECRET_ID=<uuid>`. Use this Paperclip UUID in the server configuration. The secret ID shown by Microsoft identifies a different object. The regular Secrets screen cannot manage the server entry, and agents cannot bind it. Secure the master key separately from the database backup and restrict access to the service account.
+
+To rotate, import the replacement, change the reference, restart and confirm sign-in before revoking the previous credential in Entra. The old encrypted record remains in Paperclip. An operator who already uses an external secret manager can inject `PAPERCLIP_ENTRA_CLIENT_SECRET` instead. Configuring both sources prevents startup when Microsoft sign-in is enabled.
+
 ## Enable optional sign-in first
 
 Supply these settings to the server process. The placeholders below identify which values to inject.
@@ -22,7 +44,7 @@ PAPERCLIP_AUTH_PUBLIC_BASE_URL=https://paperclip.example.org
 PAPERCLIP_ENTRA_MODE=optional
 PAPERCLIP_ENTRA_TENANT_ID=<directory-guid>
 PAPERCLIP_ENTRA_CLIENT_ID=<application-guid>
-PAPERCLIP_ENTRA_CLIENT_SECRET=<secret-value>
+PAPERCLIP_ENTRA_VAULT_SECRET_ID=<paperclip-secret-uuid>
 ```
 
 Keep the existing Better Auth secret, deployment exposure and sign-up policy. Restart the server with the patched UI and backend together. Check that `GET /api/health` returns `entraMode` set to `optional`. It exposes only the mode for this feature.

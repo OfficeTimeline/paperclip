@@ -16,10 +16,41 @@ export type EntraConfig = {
   issuer: string;
 };
 
+// Resolve once at startup before handling requests. The secret never needs
+// to enter process.env, and the login route does not need a user session.
+export async function loadEntraConfig(
+  db: Db,
+  config: Pick<Config, "deploymentMode" | "authBaseUrlMode" | "authPublicBaseUrl">,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<EntraConfig | undefined> {
+  const ref = env.PAPERCLIP_ENTRA_VAULT_SECRET_ID?.trim().toLowerCase();
+  if (!ref) return resolveEntraConfig(config, env);
+  // Validate the deployment, tenant and client before accessing the vault.
+  const settings = resolveEntraSettings(config, env);
+  if (!settings) return undefined;
+  if (env.PAPERCLIP_ENTRA_CLIENT_SECRET?.trim()) {
+    throw new Error("Set only one Entra credential source.");
+  }
+  if (!GUID.test(ref)) throw new Error("The Paperclip vault reference must be a secret UUID.");
+  const { readEntraSecret } = await import("./entra-vault.js");
+  return { ...settings, clientSecret: await readEntraSecret(db, ref) };
+}
+
 export function resolveEntraConfig(
   config: Pick<Config, "deploymentMode" | "authBaseUrlMode" | "authPublicBaseUrl">,
   env: NodeJS.ProcessEnv = process.env,
 ): EntraConfig | undefined {
+  const settings = resolveEntraSettings(config, env);
+  if (!settings) return undefined;
+  const clientSecret = env.PAPERCLIP_ENTRA_CLIENT_SECRET?.trim();
+  if (!clientSecret) throw new Error("Configure a Paperclip vault secret ID or an Entra client secret.");
+  return { ...settings, clientSecret };
+}
+
+function resolveEntraSettings(
+  config: Pick<Config, "deploymentMode" | "authBaseUrlMode" | "authPublicBaseUrl">,
+  env: NodeJS.ProcessEnv = process.env,
+): Omit<EntraConfig, "clientSecret"> | undefined {
   const mode = env.PAPERCLIP_ENTRA_MODE?.trim().toLowerCase();
   if (!mode || mode === "off") return undefined;
   if (mode !== "optional" && mode !== "required") {
@@ -35,14 +66,13 @@ export function resolveEntraConfig(
   }
   const tenantId = env.PAPERCLIP_ENTRA_TENANT_ID?.trim().toLowerCase() ?? "";
   const clientId = env.PAPERCLIP_ENTRA_CLIENT_ID?.trim().toLowerCase() ?? "";
-  const clientSecret = env.PAPERCLIP_ENTRA_CLIENT_SECRET?.trim();
-  if (!GUID.test(tenantId) || tenantId === PERSONAL_ACCOUNTS || !GUID.test(clientId) || !clientSecret) {
-    throw new Error("Entra requires a single work tenant ID, application client ID and client secret.");
+  if (!GUID.test(tenantId) || tenantId === PERSONAL_ACCOUNTS || !GUID.test(clientId)) {
+    throw new Error("Entra requires a single work tenant ID and application client ID.");
   }
   if (mode === "required" && env.BETTER_AUTH_SECRETS?.trim()) {
     throw new Error("Entra required mode needs a single BETTER_AUTH_SECRET, not a rotating key list.");
   }
-  return { mode, tenantId, clientId, clientSecret, issuer: "https://login.microsoftonline.com/" + tenantId + "/v2.0" };
+  return { mode, tenantId, clientId, issuer: "https://login.microsoftonline.com/" + tenantId + "/v2.0" };
 }
 
 // Better Auth keys Microsoft accounts by provider and oid. Never interpret

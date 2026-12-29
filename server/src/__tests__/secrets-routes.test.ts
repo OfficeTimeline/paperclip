@@ -459,6 +459,21 @@ describe("secret routes", () => {
     expect(mockSecretService.rotate).not.toHaveBeenCalled();
   });
 
+  it("prevents company administrators from changing the instance sign-in secret by ID", async () => {
+    mockSecretService.getById.mockResolvedValue({
+      id: "secret-1", companyId: "company-1", scope: "company", status: "active", systemPurpose: "entra_sso",
+    });
+
+    const app = createApp();
+    const url = "/api/secrets/secret-1";
+    await request(app).post(url + "/rotate").send({ value: "replacement" }).expect(404);
+    await request(app).patch(url).send({ name: "Changed" }).expect(404);
+    await request(app).delete(url).expect(404);
+    expect(mockSecretService.rotate).not.toHaveBeenCalled();
+    expect(mockSecretService.update).not.toHaveBeenCalled();
+    expect(mockSecretService.remove).not.toHaveBeenCalled();
+  });
+
   it("rejects provider vault routes for non-board actors", async () => {
     const res = await request(createApp({
       type: "agent",

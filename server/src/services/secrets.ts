@@ -112,7 +112,8 @@ const AGENT_ACCESS_CONFIG_PATH_PREFIX = "access.";
 // marks the read as an orphan-sandbox teardown, not a normal environment read.
 export const SANDBOX_CLEANUP_CONSUMER_ID = "environment-sandbox-cleanup";
 
-export type SecretSystemPurpose = "tailscale_network" | "connection_oauth";
+export type SecretSystemPurpose = "tailscale_network" | "connection_oauth" | "entra_sso";
+export const ENTRA_SIGN_IN_CONSUMER = "entra-sign-in";
 
 export const CONNECTION_OAUTH_TOKEN_CONFIG_PATHS = ["oauth.access_token", "oauth.refresh_token"] as const;
 const CONNECTION_SYSTEM_CONSUMER_IDS: ReadonlySet<string> = new Set(["workspace-git-credential"]);
@@ -141,6 +142,11 @@ export function systemPurposeAllowsResolution(
   requestedPurpose: SecretSystemPurpose | null,
   consumers: ReadonlyArray<ResolutionConsumer>,
 ): boolean {
+  if (secretPurpose === "entra_sso") {
+    const present = consumers.filter((c) => c !== undefined);
+    return requestedPurpose === "entra_sso" && present.length === 1
+      && present[0].consumerType === "system" && present[0].consumerId === ENTRA_SIGN_IN_CONSUMER;
+  }
   if (secretPurpose === requestedPurpose) return true;
   if (secretPurpose !== "connection_oauth" || requestedPurpose !== null) return false;
   const present = consumers.filter((consumer): consumer is NonNullable<ResolutionConsumer> => consumer !== undefined);

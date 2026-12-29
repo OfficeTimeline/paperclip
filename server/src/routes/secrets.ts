@@ -104,8 +104,9 @@ function userSecretDefinitionActivityActor(req: Parameters<typeof assertBoard>[0
   return { actorType: "system" as const, actorId: req.actor.source ?? "board" };
 }
 
-function isCompanyScopedSecret(secret: { scope?: string | null }) {
-  return (secret.scope ?? "company") === "company";
+function isCompanyScopedSecret(secret: { scope?: string | null; systemPurpose?: string | null }) {
+  // A company operator must not change the credentials for instance-wide sign-in.
+  return (secret.scope ?? "company") === "company" && secret.systemPurpose !== "entra_sso";
 }
 
 export function secretRoutes(db: Db, deps: SecretRoutesDeps = {}) {
