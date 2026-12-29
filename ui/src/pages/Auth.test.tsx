@@ -185,6 +185,25 @@ describe("AuthPage", () => {
     await act(() => root.unmount());
   });
 
+  it("keeps the linked account visible when a background refresh fails", async () => {
+    healthMock.mockResolvedValue({ entraMode: "optional" });
+    microsoftLinked.mockRejectedValueOnce(new Error("offline"));
+    const { root, queryClient } = renderAuthPage(container);
+    const key = queryKeys.auth.microsoftLinked("user-1");
+    queryClient.setQueryData(key, true);
+    await act(() => root.render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <MicrosoftAccountLink userId="user-1" />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    ));
+    await vi.waitFor(() => expect(queryClient.getQueryState(key)?.status).toBe("error"));
+    await vi.waitFor(() => expect(container.textContent).toContain("Microsoft account linked"));
+    expect(container.querySelector("button")).toBeNull();
+    await act(() => root.unmount());
+  });
+
   it("never flashes a form while deployment metadata is loading", async () => {
     healthMock.mockReturnValue(new Promise(() => {}));
     const { root } = await mount();

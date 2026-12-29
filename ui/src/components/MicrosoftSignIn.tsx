@@ -47,10 +47,12 @@ export function MicrosoftAccountLink({ userId }: { userId: string }) {
   return (
     <section className="space-y-2">
       <h2 className="text-sm font-medium">Microsoft sign-in</h2>
-      {linked.isError ? (
-        <Button type="button" variant="outline" onClick={() => void linked.refetch()}>Retry account check</Button>
-      ) : linked.isPending ? (
-        <p className="text-sm text-muted-foreground">Checking account…</p>
+      {linked.data === undefined ? (
+        linked.isPending ? (
+          <p className="text-sm text-muted-foreground">Checking account…</p>
+        ) : (
+          <Button type="button" variant="outline" onClick={() => void linked.refetch()}>Retry account check</Button>
+        )
       ) : linked.data ? (
         <p className="text-sm text-muted-foreground">Microsoft account linked</p>
       ) : mode === "optional" ? (
