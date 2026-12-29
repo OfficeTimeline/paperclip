@@ -142,6 +142,17 @@ describe("InviteLandingPage", () => {
     vi.clearAllMocks();
   });
 
+  it("offers only Microsoft sign-in on human invites when Entra is required", async () => {
+    healthGetMock.mockResolvedValue({ status: "ok", deploymentMode: "authenticated", entraMode: "required" });
+    const root = createRoot(container);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(() => renderInviteLanding(root, queryClient));
+    await vi.waitFor(() => expect(container.textContent).toContain("Sign in with Microsoft"));
+    expect(container.querySelector('input[type="password"]')).toBeNull();
+    expect(container.textContent).not.toContain("Create your Paperclip account");
+    await act(() => root.unmount());
+  });
+
   it("keeps agent-invite onboarding on legacy adapters", async () => {
     getInviteMock.mockResolvedValue({
       id: "invite-1",

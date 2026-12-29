@@ -9,6 +9,7 @@ import { QueryErrorState, useQueryView } from "@/components/QueryView";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { useCompany } from "../context/CompanyContext";
 import { queryKeys } from "../lib/queryKeys";
+import { MicrosoftAccountLink } from "@/components/MicrosoftSignIn";
 import { InboxAgentPolicyControl } from "@/components/InboxAgentPolicyControl";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Card } from "@/components/ui/card";
@@ -245,6 +246,8 @@ export function ProfileSettings() {
             </div>
           </div>
         </Card>
+
+        <MicrosoftAccountLink userId={sessionQuery.data.user.id} />
 
         <form
           className="grid min-w-0 gap-6 md:grid-cols-2"

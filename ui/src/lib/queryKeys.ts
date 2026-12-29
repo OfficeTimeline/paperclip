@@ -696,6 +696,7 @@ export const queryKeys = {
   },
   auth: {
     session: ["auth", "session"] as const,
+    microsoftLinked: (userId: string) => ["auth", "microsoft", userId] as const,
   },
   inboxAgentPolicy: {
     mine: (companyId: string) =>

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { BetterAuthOptions } from "better-auth";
+import { resolveEntraConfig } from "../auth/entra.js";
 import { getCookies } from "better-auth/cookies";
 import {
   buildBetterAuthAdvancedOptions,
@@ -18,6 +19,36 @@ afterEach(() => {
   else process.env.PAPERCLIP_INSTANCE_ID = ORIGINAL_INSTANCE_ID;
   if (ORIGINAL_PUBLIC_URL === undefined) delete process.env.PAPERCLIP_PUBLIC_URL;
   else process.env.PAPERCLIP_PUBLIC_URL = ORIGINAL_PUBLIC_URL;
+});
+
+describe("single-tenant Microsoft configuration", () => {
+  const config = {
+    deploymentMode: "authenticated", authBaseUrlMode: "explicit", authPublicBaseUrl: "https://paperclip.example.org",
+  } as const;
+  const env = {
+    PAPERCLIP_ENTRA_MODE: "optional",
+    PAPERCLIP_ENTRA_TENANT_ID: "aaaaaaab-1111-4111-8111-111111111111",
+    PAPERCLIP_ENTRA_CLIENT_ID: "aaaaaaac-2222-4222-8222-222222222222",
+    PAPERCLIP_ENTRA_CLIENT_SECRET: "test-only",
+  };
+  it("stays off unless explicitly configured", () => {
+    expect(resolveEntraConfig(config, {})).toBeUndefined();
+    expect(resolveEntraConfig(config, { ...env, PAPERCLIP_ENTRA_MODE: "off" })).toBeUndefined();
+    expect(resolveEntraConfig(config, env)?.mode).toBe("optional");
+  });
+  it.each(["common", "organizations", "consumers", "9188040d-6c67-4c5b-b112-36a304b66dad", ""])(
+    "refuses wide or personal tenancies (%s)", (tenantId) => {
+      expect(() => resolveEntraConfig(config, { ...env, PAPERCLIP_ENTRA_TENANT_ID: tenantId })).toThrow();
+    },
+  );
+  it("fails closed on invalid modes, incomplete settings and unsupported deployments", () => {
+    expect(() => resolveEntraConfig(config, { ...env, PAPERCLIP_ENTRA_MODE: "reqired" })).toThrow();
+    expect(() => resolveEntraConfig(config, { ...env, PAPERCLIP_ENTRA_CLIENT_SECRET: "" })).toThrow();
+    expect(() => resolveEntraConfig(config, { ...env, PAPERCLIP_MANAGED_CONFIG: "{}" })).toThrow();
+    expect(() => resolveEntraConfig({ ...config, deploymentMode: "local_trusted" }, env)).toThrow();
+    expect(() => resolveEntraConfig({ ...config, authPublicBaseUrl: "http://paperclip.example.org" }, env)).toThrow();
+    expect(() => resolveEntraConfig({ ...config, authBaseUrlMode: "auto" }, env)).toThrow();
+  });
 });
 
 describe("Better Auth legacy account issuer", () => {

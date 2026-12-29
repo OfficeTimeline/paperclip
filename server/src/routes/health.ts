@@ -131,6 +131,7 @@ export function healthRoutes(
     deploymentMode: DeploymentMode;
     deploymentExposure: DeploymentExposure;
     authReady: boolean;
+    entraMode?: "optional" | "required";
     companyDeletionEnabled: boolean;
     serverInfo?: ServerInfoSnapshot;
     databaseBackupHealth?: InspectDatabaseBackupHealthOptions;
@@ -421,6 +422,7 @@ export function healthRoutes(
         status: healthStatus,
         deploymentMode: opts.deploymentMode,
         deploymentExposure: opts.deploymentExposure,
+        ...(opts.entraMode ? { entraMode: opts.entraMode } : {}),
         localAiLoginSupported: supportsLocalAiLogin(opts),
         hostedGoogleAiLoginSupported: supportsHostedGoogleAiLogin(opts),
         commit,
@@ -450,6 +452,7 @@ export function healthRoutes(
       localAiLoginSupported: supportsLocalAiLogin(opts),
       hostedGoogleAiLoginSupported: supportsHostedGoogleAiLogin(opts),
       authReady: opts.authReady,
+      ...(opts.entraMode ? { entraMode: opts.entraMode } : {}),
       bootstrapStatus,
       bootstrapInviteActive,
       features: {

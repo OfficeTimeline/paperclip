@@ -6,6 +6,7 @@ import {
   type CurrentUserProfile,
   type UpdateCurrentUserProfile,
 } from "@paperclipai/shared";
+import { tenantSignInReturnPath } from "@/lib/cloudLinks";
 import { redactUrlSecrets } from "@/lib/redact-url-secrets";
 import { tenantSessionRecovery } from "@/lib/tenant-session-recovery";
 import { apiFetch } from "./client";
@@ -180,6 +181,35 @@ export const authApi = {
     if (direct) return direct;
     const nested = payload && typeof payload === "object" ? toSession((payload as Record<string, unknown>).data) : null;
     return nested;
+  },
+
+  startMicrosoft: async (action: "sign-in" | "link", returnTo: string) => {
+    const path = tenantSignInReturnPath(returnTo);
+    const callbackURL = new URL(path, window.location.origin);
+    const errorURL = action === "link" ? new URL(callbackURL) : new URL("/auth", window.location.origin);
+    if (action === "sign-in") errorURL.searchParams.set("next", path);
+    errorURL.searchParams.set("microsoft", "failed");
+    const payload = await authPost(action === "link" ? "/link-social" : "/sign-in/social", {
+      provider: "microsoft",
+      disableRedirect: true,
+      callbackURL: callbackURL.href,
+      errorCallbackURL: errorURL.href,
+    });
+    if (!payload || typeof payload !== "object" || !("url" in payload) || typeof payload.url !== "string") {
+      throw new Error("Missing Microsoft sign-in URL.");
+    }
+    const target = new URL(payload.url);
+    if (target.origin !== "https://login.microsoftonline.com" || target.username || target.password) {
+      throw new Error("Invalid Microsoft sign-in URL.");
+    }
+    window.location.assign(target.href);
+  },
+
+  isMicrosoftLinked: async (): Promise<boolean> => {
+    const res = await apiFetch("/api/auth/list-accounts", { credentials: "include", cache: "no-store" });
+    const accounts = await readApiJson(res);
+    if (!res.ok || !Array.isArray(accounts)) throw new Error("Could not check linked accounts.");
+    return accounts.some((account) => account?.providerId === "microsoft");
   },
 
   signInEmail: async (input: { email: string; password: string }) => {

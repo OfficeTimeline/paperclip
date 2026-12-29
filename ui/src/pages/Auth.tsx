@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from "@/lib/router";
 import { authApi } from "../api/auth";
 import { healthApi } from "../api/health";
 import { describeError } from "../api/errors";
+import { MicrosoftButton } from "@/components/MicrosoftSignIn";
 import { CloudSignIn } from "@/components/CloudSignIn";
 import { clearCloudSignInAttempt } from "@/lib/cloud-sign-in";
 import { tenantSignInReturnPath } from "@/lib/cloudLinks";
@@ -118,6 +119,8 @@ export function AuthPage() {
     return <CloudSignIn cloud={healthQuery.data.cloud} returnTo={nextPath} />;
   }
 
+  const entraMode = healthQuery.data?.entraMode;
+  const required = entraMode === "required";
   return (
     <div className="fixed inset-0 flex bg-background">
       <div className="absolute top-4 right-4 z-10">
@@ -131,15 +134,24 @@ export function AuthPage() {
           </div>
 
           <h1 className="text-xl font-semibold">
-            {mode === "sign_in" ? "Sign in to Paperclip" : "Create your Paperclip account"}
+            {required || mode === "sign_in" ? "Sign in to Paperclip" : "Create your Paperclip account"}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            {mode === "sign_in"
-              ? "Use your email and password to access this instance."
-              : "Create an account for this instance. Email confirmation is not required in v1."}
+            {required
+              ? "Use your linked Microsoft work account."
+              : mode === "sign_up"
+                ? "Create an account for this instance. Email confirmation is not required in v1."
+                : entraMode
+                  ? "To link Microsoft for the first time, sign in with your password and open Profile."
+                  : "Use your email and password to access this instance."}
           </p>
 
-          <form
+          {entraMode && (required || mode === "sign_in") && (
+            <div className="mt-6">
+              <MicrosoftButton action="sign-in" returnTo={nextPath} required={required} />
+            </div>
+          )}
+          {!required && <form
             className="mt-6 space-y-4"
             method="post"
             action={mode === "sign_up" ? "/api/auth/sign-up/email" : "/api/auth/sign-in/email"}
@@ -221,9 +233,9 @@ export function AuthPage() {
                   ? "Sign In"
                   : "Create Account"}
             </Button>
-          </form>
+          </form>}
 
-          <div className="mt-5 text-sm text-muted-foreground">
+          {!required && <div className="mt-5 text-sm text-muted-foreground">
             {mode === "sign_in" ? "Need an account?" : "Already have an account?"}{" "}
             <button
               type="button"
@@ -235,7 +247,7 @@ export function AuthPage() {
             >
               {mode === "sign_in" ? "Create one" : "Sign in"}
             </button>
-          </div>
+          </div>}
         </div>
       </div>
 

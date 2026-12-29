@@ -1,6 +1,10 @@
 import type { Request, RequestHandler } from "express";
 import type { IncomingHttpHeaders } from "node:http";
 import { betterAuth, type Auth } from "better-auth";
+import { APIError, createAuthMiddleware } from "better-auth/api";
+import { verifyProviderIdToken } from "better-auth/oauth2";
+import { microsoft, type MicrosoftOptions } from "better-auth/social-providers";
+import { authSigningSecret, type EntraConfig } from "./entra.js";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { toNodeHandler } from "better-auth/node";
 import type { Db } from "@paperclipai/db";
@@ -243,7 +247,37 @@ export function resolveWorkspaceHandoffIdentity(
   };
 }
 
-export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins: string[]): BetterAuthInstance {
+function microsoftOptions(config: EntraConfig): MicrosoftOptions {
+  const options = {
+    tenantId: config.tenantId,
+    clientId: config.clientId,
+    clientSecret: config.clientSecret,
+    disableDefaultScope: true,
+    scope: ["openid", "profile", "email"],
+    disableProfilePhoto: true,
+    disableSignUp: true,
+  };
+  // The pinned provider decodes the code-exchange profile. Also run its
+  // signature, issuer, audience and time checks before accepting that profile.
+  const provider = microsoft(options);
+  return {
+    ...options,
+    disableIdTokenSignIn: true,
+    async getUserInfo(tokens) {
+      if (!tokens.idToken || !await verifyProviderIdToken(provider, tokens.idToken)) return null;
+      return provider.getUserInfo(tokens);
+    },
+  };
+}
+
+const noMicrosoftTokens = {
+  accessToken: null, refreshToken: null, idToken: null,
+  accessTokenExpiresAt: null, refreshTokenExpiresAt: null,
+};
+
+export function createBetterAuthInstance(
+  db: Db, config: Config, trustedOrigins: string[], entra?: EntraConfig,
+): BetterAuthInstance {
   const baseUrl = config.authBaseUrlMode === "explicit" ? config.authPublicBaseUrl : undefined;
   const publicUrl = process.env.PAPERCLIP_PUBLIC_URL?.trim() || baseUrl;
   const managedRuntimePublicUrl = process.env.PAPERCLIP_MANAGED_RUNTIME_PUBLIC_URL?.trim() || undefined;
@@ -262,10 +296,31 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
     publicUrl,
   });
 
+  if (entra && (disableSecureCookies || managedRuntimePublicUrl)) {
+    throw new Error("Microsoft sign-in needs an HTTPS origin without managed loopback authentication.");
+  }
+  const required = entra?.mode === "required";
   const authConfig = {
     baseURL: baseUrl,
-    secret,
+    secret: authSigningSecret(secret, entra),
     trustedOrigins,
+    ...(entra && {
+      socialProviders: { microsoft: microsoftOptions(entra) },
+      hooks: {
+        before: createAuthMiddleware(async (ctx) => {
+          if (ctx.path !== "/sign-in/social" && ctx.path !== "/link-social") return;
+          if (ctx.body?.scopes || ctx.body?.additionalParams || ctx.body?.additionalData || ctx.body?.idToken) {
+            throw new APIError("BAD_REQUEST", { message: "Use the configured Microsoft sign-in flow." });
+          }
+        }),
+      },
+    }),
+    ...(required && {
+      disabledPaths: [
+        "/sign-in/email", "/sign-up/email", "/change-password", "/set-password",
+        "/request-password-reset", "/reset-password", "/link-social", "/unlink-account",
+      ],
+    }),
     database: drizzleAdapter(db, {
       provider: "pg",
       schema: {
@@ -276,6 +331,15 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
       },
     }),
     account: {
+      ...(entra && {
+        updateAccountOnSignIn: false,
+        accountLinking: {
+          enabled: !required,
+          disableImplicitLinking: true,
+          allowDifferentEmails: false,
+          trustedProviders: ["microsoft"],
+        },
+      }),
       additionalFields: {
         issuer: { type: "string" as const, required: false, input: false, returned: false },
       },
@@ -284,15 +348,24 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
       account: {
         create: {
           before: async (account: { providerId: string; issuer?: unknown }) => ({
-            data: { ...account, issuer: legacyAccountIssuerForCreate(account) },
+            data: entra && account.providerId === "microsoft"
+              ? { ...account, issuer: entra.issuer, ...noMicrosoftTokens }
+              : { ...account, issuer: legacyAccountIssuerForCreate(account) },
           }),
         },
+        ...(entra && {
+          update: {
+            before: async (account: { providerId?: string }) => ({
+              data: account.providerId === "microsoft" ? { ...account, ...noMicrosoftTokens } : account,
+            }),
+          },
+        }),
       },
     },
     emailAndPassword: {
-      enabled: true,
+      enabled: !required,
       requireEmailVerification: false,
-      disableSignUp: config.authDisableSignUp,
+      disableSignUp: required || config.authDisableSignUp,
     },
     rateLimit: buildBetterAuthRateLimitOptions({
       deploymentMode: config.deploymentMode,

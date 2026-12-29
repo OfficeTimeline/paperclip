@@ -197,6 +197,7 @@ import { registerStatusCardEvaluationWork, statusCardEvaluationService } from ".
 import { createSecretProposalsService } from "./services/secret-proposals.js";
 import { environmentRuntimeService } from "./services/environment-runtime.js";
 import { historicalCleanupVerificationService } from "./services/historical-cleanup-verification.js";
+import { checkEntraLinks, resolveEntraConfig } from "./auth/entra.js";
 import { isCloudManagedInstance } from "./services/cloud-instance.js";
 import { createDbAdapterAuthSessionStore } from "./services/device-login-service.js";
 import {
@@ -847,6 +848,10 @@ async function startServerWithDatabaseTeardown(
     config.authPublicBaseUrl = rewriteLoopbackUrlPort(config.authPublicBaseUrl, listenPort);
   }
   
+  const entra = resolveEntraConfig(config);
+  // Keep the application secret out of agent and plugin child environments.
+  delete process.env.PAPERCLIP_ENTRA_CLIENT_SECRET;
+  if (entra) await checkEntraLinks(db as any, entra);
   let authReady = config.deploymentMode === "local_trusted";
   let betterAuthHandler: RequestHandler | undefined;
   let resolveSession:
@@ -902,7 +907,7 @@ async function startServerWithDatabaseTeardown(
       },
       "Authenticated mode auth origin configuration",
     );
-    const auth = createBetterAuthInstance(db as any, config, effectiveTrustedOrigins);
+    const auth = createBetterAuthInstance(db as any, config, effectiveTrustedOrigins, entra);
     betterAuthHandler = createBetterAuthHandler(auth);
     resolveSession = (req) => resolveBetterAuthSession(auth, req);
     resolveSessionFromHeaders = (headers) => resolveBetterAuthSessionFromHeaders(auth, headers);
@@ -1048,6 +1053,7 @@ async function startServerWithDatabaseTeardown(
     companyDeletionEnabled: config.companyDeletionEnabled,
     announcements: { enabled: config.announcementsEnabled, feedUrl: config.announcementsFeedUrl },
     pluginMigrationDb: pluginMigrationDb as any,
+    entraMode: entra?.mode,
     betterAuthHandler,
     resolveSession,
     pluginWorkerManager,

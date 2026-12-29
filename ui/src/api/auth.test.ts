@@ -68,6 +68,31 @@ describe("authApi.getSession", () => {
   });
 });
 
+describe("Microsoft OAuth navigation", () => {
+  it.each(["link", "sign-in"] as const)("starts %s only with safe callback URLs", async (action) => {
+    const origin = "https://paperclip.example.org";
+    const assign = vi.fn();
+    vi.stubGlobal("window", { location: { origin, assign } });
+    const url = "https://login.microsoftonline.com/tenant/oauth2/v2.0/authorize";
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ url }));
+    vi.stubGlobal("fetch", fetchMock);
+    await authApi.startMicrosoft(action, "//elsewhere.example.org");
+    expect(fetchMock.mock.calls[0][0]).toBe(action === "link" ? "/api/auth/link-social" : "/api/auth/sign-in/social");
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body).toMatchObject({ callbackURL: origin + "/", provider: "microsoft", disableRedirect: true });
+    expect(new URL(body.errorCallbackURL).origin).toBe(origin);
+    expect(assign).toHaveBeenCalledWith(url);
+  });
+
+  it("does not navigate to an unrecognized provider", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("window", { location: { origin: "https://paperclip.example.org", assign } });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ url: "https://other.example.org" })));
+    await expect(authApi.startMicrosoft("sign-in", "/")).rejects.toThrow(/Invalid Microsoft/);
+    expect(assign).not.toHaveBeenCalled();
+  });
+});
+
 describe("authApi.signOut", () => {
   it("returns the managed deployment redirect from the response", async () => {
     const fetchMock = vi.fn().mockResolvedValue(

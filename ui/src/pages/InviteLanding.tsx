@@ -10,6 +10,7 @@ import { accessApi } from "../api/access";
 import { describeError } from "../api/errors";
 import { AuthApiError, authApi, authErrorServerMessage } from "../api/auth";
 import { fetchCompanyListForCurrentAccount, useCompanyListQuery } from "../api/companies-query";
+import { MicrosoftButton } from "@/components/MicrosoftSignIn";
 import { healthApi } from "../api/health";
 import { getAdapterLabel } from "../adapters/adapter-display-registry";
 import { useCloudHarnessPolicy } from "@/hooks/useCloudHarnessPolicy";
@@ -309,6 +310,7 @@ export function InviteLandingPage() {
   const canCompleteAcceptedHumanInvite =
     inviteJoinRequestType === "human" &&
     (inviteJoinRequestStatus === "pending_approval" || inviteJoinRequestStatus === "approved");
+  const entraMode = healthQuery.data?.entraMode;
   const requiresHumanAccount =
     healthQuery.data?.deploymentMode === "authenticated" &&
     !sessionQuery.data &&
@@ -576,9 +578,11 @@ export function InviteLandingPage() {
                 <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-300">
                   {showsAgentForm
                     ? "Review the invite details, then submit the agent information below to start the join request."
-                    : requiresHumanAccount
-                      ? "Create your Paperclip account first. If you already have one, switch to sign in and continue the invite with the same email."
-                      : "Your account is ready. Review the invite details, then accept it to continue."}
+                    : requiresHumanAccount && entraMode === "required"
+                      ? "Sign in with your linked Microsoft work account to continue."
+                      : requiresHumanAccount
+                        ? "Create your Paperclip account first. If you already have one, switch to sign in and continue the invite with the same email."
+                        : "Your account is ready. Review the invite details, then accept it to continue."}
                 </p>
               </div>
             </div>
@@ -669,8 +673,11 @@ export function InviteLandingPage() {
                   {acceptMutation.isPending ? "Working..." : joinButtonLabel}
                 </Button>
               </div>
+            ) : requiresHumanAccount && entraMode === "required" ? (
+              <MicrosoftButton action="sign-in" returnTo={window.location.pathname} required />
             ) : requiresHumanAccount ? (
               <div className="space-y-5">
+                {entraMode === "optional" && <MicrosoftButton action="sign-in" returnTo={window.location.pathname} />}
                 <div>
                   <h2 className="text-lg font-semibold">
                     {authMode === "sign_up" ? "Create your account" : "Sign in to continue"}

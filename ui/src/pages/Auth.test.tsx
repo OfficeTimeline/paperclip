@@ -7,10 +7,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryKeys } from "../lib/queryKeys";
+import { MicrosoftAccountLink } from "../components/MicrosoftSignIn";
 import { AuthPage } from "./Auth";
 import { CliAuthPage } from "./CliAuth";
 import { ApiError } from "../api/client";
 
+const microsoftStart = vi.hoisted(() => vi.fn());
+const microsoftLinked = vi.hoisted(() => vi.fn());
 const getSessionMock = vi.hoisted(() => vi.fn());
 const signInEmailMock = vi.hoisted(() => vi.fn());
 const signUpEmailMock = vi.hoisted(() => vi.fn());
@@ -26,6 +29,8 @@ vi.mock("@/lib/cloud-sign-in", () => ({
 vi.mock("../api/auth", () => ({
   authApi: {
     getSession: () => getSessionMock(),
+    startMicrosoft: microsoftStart,
+    isMicrosoftLinked: microsoftLinked,
     signInEmail: (input: unknown) => signInEmailMock(input),
     signUpEmail: (input: unknown) => signUpEmailMock(input),
   },
@@ -136,6 +141,47 @@ describe("AuthPage", () => {
     expect(target.pathname).toBe("/v1/stacks/team/entry-redirect");
     expect(target.searchParams.get("returnTo")).toBe("/TEST/issues/TEST-1?tab=activity#comment");
     expect(container.querySelector("form")).toBeNull();
+    await act(() => root.unmount());
+  });
+
+  it.each(["optional", "required"])("handles %s Microsoft sign-in and preserves the return path", async (entraMode) => {
+    healthMock.mockResolvedValue({ status: "ok", deploymentMode: "authenticated", entraMode });
+    const { root } = await mount("/auth?next=%2FTEST%2Fissues%2FTEST-1");
+    await vi.waitFor(() => expect(container.textContent).toContain("Sign in with Microsoft"));
+    expect(Boolean(container.querySelector("form"))).toBe(entraMode === "optional");
+    expect(container.textContent?.includes("Create one")).toBe(entraMode === "optional");
+    const button = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Sign in with Microsoft");
+    await act(() => button!.click());
+    await vi.waitFor(() => expect(microsoftStart).toHaveBeenCalledWith("sign-in", "/TEST/issues/TEST-1"));
+    await act(() => root.unmount());
+  });
+
+  it("shows a safe failure message without reflecting Microsoft error details", async () => {
+    healthMock.mockResolvedValue({ entraMode: "optional" });
+    const { root } = await mount("/auth?microsoft=failed&error_description=sensitive");
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain("linked work account"));
+    expect(container.textContent).not.toContain("sensitive");
+    await act(() => root.unmount());
+  });
+
+  it.each([true, false])("offers linking only for an unlinked profile (linked=%s)", async (linked) => {
+    healthMock.mockResolvedValue({ entraMode: "optional" });
+    microsoftLinked.mockResolvedValue(linked);
+    const { root, queryClient } = renderAuthPage(container);
+    await act(() => root.render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <MicrosoftAccountLink userId="user-1" />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    ));
+    await vi.waitFor(() => expect(container.textContent).toContain(linked ? "Microsoft account linked" : "Link Microsoft account"));
+    if (linked) {
+      expect(container.querySelector("button")).toBeNull();
+    } else {
+      await act(() => container.querySelector("button")!.click());
+      await vi.waitFor(() => expect(microsoftStart).toHaveBeenCalledWith("link", window.location.pathname));
+    }
     await act(() => root.unmount());
   });
 
